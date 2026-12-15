@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tcuKhadi/traffic-cam-platform/api/internal/auth"
 	"github.com/tcuKhadi/traffic-cam-platform/api/internal/storage"
 )
 
@@ -24,12 +25,14 @@ type Store struct {
 	mu           sync.RWMutex
 	observations []Observation
 	ts           *storage.TimescaleStore
+	registry     *auth.Registry
 }
 
-func NewStore(ts *storage.TimescaleStore) *Store {
+func NewStore(ts *storage.TimescaleStore, registry *auth.Registry) *Store {
 	return &Store{
 		observations: make([]Observation, 0, 256),
 		ts:           ts,
+		registry:     registry,
 	}
 }
 
@@ -78,6 +81,37 @@ func (s *Store) HandleObservations(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		_ = json.NewEncoder(w).Encode(s.List())
 	case http.MethodPost:
+		if s.registry != nil {
+			camID, ok := s.registry.Authorize(r.Header.Get("Authorization"))
+			if !ok {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
+				return
+			}
+			var obs Observation
+			if err := json.NewDecoder(r.Body).Decode(&obs); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
+				return
+			}
+			if obs.CameraID == "" {
+				obs.CameraID = camID
+			}
+			if obs.CameraID != camID {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "camera token mismatch"})
+				return
+			}
+			if err := s.Add(r.Context(), obs); err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to persist observation"})
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "accepted"})
+			return
+		}
+
 		var obs Observation
 		if err := json.NewDecoder(r.Body).Decode(&obs); err != nil {
 			w.WriteHeader(http.StatusBadRequest)

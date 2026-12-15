@@ -2,6 +2,7 @@ const startBtn = document.getElementById("startBtn");
 const stopBtn = document.getElementById("stopBtn");
 const streamNameInput = document.getElementById("streamName");
 const whipUrlInput = document.getElementById("whipUrl");
+whipUrlInput.value = buildWhipUrl(streamNameInput.value);
 const statusEl = document.getElementById("status");
 const previewEl = document.getElementById("preview");
 
@@ -14,8 +15,15 @@ function setStatus(message) {
 
 function buildWhipUrl(streamName) {
   const cleanName = streamName.trim() || "cam-1";
-  return `http://localhost:8889/${encodeURIComponent(cleanName)}/whip`;
+  const host = window.location.hostname || "localhost";
+  if (window.location.protocol === "https:") {
+    return `https://${host}:8443/${encodeURIComponent(cleanName)}/whip`;
+  }
+  return `http://${host}:8889/${encodeURIComponent(cleanName)}/whip`;
 }
+
+
+
 
 async function waitForIceGathering(pc) {
   if (pc.iceGatheringState === "complete") {
@@ -91,11 +99,14 @@ streamNameInput.addEventListener("input", () => {
 
 startBtn.addEventListener("click", async () => {
   startBtn.disabled = true;
+  let stage = "init";
   try {
+    stage = "openCamera";
     setStatus("requesting camera permission...");
     mediaStream = await openCamera();
     previewEl.srcObject = mediaStream;
 
+    stage = "publishWhip";
     const endpoint = whipUrlInput.value.trim();
     setStatus(`connecting to ${endpoint}...`);
     peerConnection = await publishWhip(mediaStream, endpoint);
@@ -103,7 +114,7 @@ startBtn.addEventListener("click", async () => {
     setStatus("streaming via WebRTC");
     stopBtn.disabled = false;
   } catch (err) {
-    setStatus(`error — ${err.message}`);
+    setStatus(`error (${stage}) — ${err.message}`);
     cleanupStream({ keepErrorStatus: true });
   }
 });

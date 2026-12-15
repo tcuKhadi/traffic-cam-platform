@@ -86,6 +86,7 @@ traffic-cam-platform/
 ├── client/         Browser camera page
 ├── addons/         Detectors, analyzers, notifiers
 ├── deploy/         Docker Compose, MediaMTX, Prometheus, Grafana provisioning
+├── k8s/            Kubernetes manifests
 ├── infra/          Terraform
 ├── docs/           Architecture notes and decisions
 ├── .github/        CI/CD workflows
@@ -154,4 +155,4 @@ GitHub Actions runs on every push:
 
 ## License
 
-To be decided.
+MIT

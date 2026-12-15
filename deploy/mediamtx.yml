@@ -1,0 +1,11 @@
+logLevel: info
+rtsp: yes
+rtspAddress: :8554
+rtmp: yes
+rtmpAddress: :1935
+webrtc: yes
+webrtcAddress: :8889
+
+paths:
+  all:
+    source: publisher

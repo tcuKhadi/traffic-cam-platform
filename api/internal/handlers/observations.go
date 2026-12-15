@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/tcuKhadi/traffic-cam-platform/api/internal/storage"
 )
 
 type Observation struct {
@@ -20,22 +23,45 @@ type Observation struct {
 type Store struct {
 	mu           sync.RWMutex
 	observations []Observation
+	ts           *storage.TimescaleStore
 }
 
-func NewStore() *Store {
+func NewStore(ts *storage.TimescaleStore) *Store {
 	return &Store{
 		observations: make([]Observation, 0, 256),
+		ts:           ts,
 	}
 }
 
-func (s *Store) Add(obs Observation) {
+func (s *Store) Add(ctx context.Context, obs Observation) error {
 	obs.ReceivedAt = time.Now().UTC()
+	observedAt := obs.ReceivedAt
+	if obs.Timestamp > 0 {
+		sec := int64(obs.Timestamp)
+		nsec := int64((obs.Timestamp - float64(sec)) * 1e9)
+		observedAt = time.Unix(sec, nsec).UTC()
+	}
+
+	if s.ts != nil {
+		if err := s.ts.InsertObservation(ctx, storage.ObservationRecord{
+			CameraID:     obs.CameraID,
+			FrameIndex:   obs.FrameIndex,
+			ObservedAt:   observedAt,
+			Width:        obs.Width,
+			Height:       obs.Height,
+			VehicleCount: obs.VehicleCount,
+		}); err != nil {
+			return err
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.observations = append(s.observations, obs)
 	if len(s.observations) > 1000 {
 		s.observations = s.observations[len(s.observations)-1000:]
 	}
+	return nil
 }
 
 func (s *Store) List() []Observation {
@@ -61,7 +87,11 @@ func (s *Store) HandleObservations(w http.ResponseWriter, r *http.Request) {
 		if obs.CameraID == "" {
 			obs.CameraID = "cam-1"
 		}
-		s.Add(obs)
+		if err := s.Add(r.Context(), obs); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to persist observation"})
+			return
+		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "accepted"})
 	default:

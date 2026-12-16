@@ -2,9 +2,20 @@ import io
 import os
 from typing import Any
 
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageDraw
+from ultralytics import YOLO
 
-_prev_gray: Image.Image | None = None
+VEHICLE_CLASS_IDS = [int(c) for c in os.getenv("VEHICLE_CLASSES", "2,3,5,7").split(",") if c.strip()]
+
+_model: YOLO | None = None
+
+
+def _get_model() -> YOLO:
+    global _model
+    if _model is None:
+        weights = os.getenv("YOLO_MODEL", "yolo26n.pt")
+        _model = YOLO(weights)
+    return _model
 
 
 def decode_jpeg(data: bytes) -> Image.Image:
@@ -12,74 +23,71 @@ def decode_jpeg(data: bytes) -> Image.Image:
     return Image.open(io.BytesIO(data)).convert("RGB")
 
 
+def crop_roi(image: Image.Image) -> Image.Image:
+    """Crop top and bottom regions to remove buildings/window edges and save compute."""
+    top_ratio = float(os.getenv("CROP_TOP", "0.15"))
+    bottom_ratio = float(os.getenv("CROP_BOTTOM", "0.25"))
+    w, h = image.size
+    top_px = max(0, min(h - 1, int(h * top_ratio)))
+    bottom_px = max(top_px + 1, min(h, int(h * (1.0 - bottom_ratio))))
+    left_px = max(0, min(w - 1, int(w * float(os.getenv("CROP_LEFT", "0")))))
+    right_px = max(left_px + 1, min(w, int(w * (1.0 - float(os.getenv("CROP_RIGHT", "0"))))))
+    return image.crop((left_px, top_px, right_px, bottom_px))
+
+
 def detect_vehicles(image: Image.Image) -> list[dict[str, Any]]:
-    """Detect moving vehicle candidates via consecutive grayscale frame differencing."""
-    global _prev_gray
+    """Detect vehicles on the cropped road view using YOLO."""
+    roi = crop_roi(image)
+    conf_thresh = float(os.getenv("YOLO_CONF", "0.30"))
+    imgsz = int(os.getenv("YOLO_IMGSZ", "416"))
+    device = os.getenv("YOLO_DEVICE", "cpu")
 
-    min_area = int(os.getenv("MIN_DETECTION_AREA", "900"))
-    gray = image.convert("L").resize((640, 360)).filter(ImageFilter.GaussianBlur(radius=2))
-
-    if _prev_gray is None or _prev_gray.size != gray.size:
-        _prev_gray = gray
-        return []
-
-    diff = ImageChops.difference(_prev_gray, gray)
-    _prev_gray = gray
-
-    mask = diff.point(lambda px: 255 if px > 28 else 0)
-    scale_x = image.width / gray.width
-    scale_y = image.height / gray.height
+    model = _get_model()
+    results = model.track(
+        source=roi,
+        persist=True,
+        tracker=os.getenv("YOLO_TRACKER", "bytetrack.yaml"),
+        conf=conf_thresh,
+        imgsz=imgsz,
+        classes=VEHICLE_CLASS_IDS + ([0] if os.getenv("DETECT_PEOPLE", "1") == "1" else []),
+        device=device,
+        verbose=False,
+    )
 
     detections: list[dict[str, Any]] = []
-    visited = bytearray(gray.width * gray.height)
-    px_data = mask.tobytes()
-    w, h = gray.width, gray.height
+    if not results:
+        return detections
 
-    for y in range(0, h, 4):
-        for x in range(0, w, 4):
-            idx = y * w + x
-            if visited[idx] or px_data[idx] == 0:
-                continue
-
-            stack = [(x, y)]
-            visited[idx] = 1
-            min_x = max_x = x
-            min_y = max_y = y
-            pixels = 0
-
-            while stack:
-                cx, cy = stack.pop()
-                pixels += 1
-                if cx < min_x:
-                    min_x = cx
-                if cx > max_x:
-                    max_x = cx
-                if cy < min_y:
-                    min_y = cy
-                if cy > max_y:
-                    max_y = cy
-
-                for nx, ny in ((cx + 4, cy), (cx - 4, cy), (cx, cy + 4), (cx, cy - 4)):
-                    if 0 <= nx < w and 0 <= ny < h:
-                        nidx = ny * w + nx
-                        if not visited[nidx] and px_data[nidx] != 0:
-                            visited[nidx] = 1
-                            stack.append((nx, ny))
-
-            area = (max_x - min_x + 4) * (max_y - min_y + 4)
-            if area >= min_area and pixels >= 12:
-                conf = round(min(0.95, 0.45 + pixels / 400.0), 2)
-                detections.append(
-                    {
-                        "label": "vehicle",
-                        "confidence": conf,
-                        "bbox": [
-                            int(min_x * scale_x),
-                            int(min_y * scale_y),
-                            int((max_x + 4) * scale_x),
-                            int((max_y + 4) * scale_y),
-                        ],
-                    }
-                )
+    result = results[0]
+    names = result.names or {}
+    for box in result.boxes:
+        cls_id = int(box.cls[0])
+        conf = round(float(box.conf[0]), 2)
+        x1, y1, x2, y2 = [int(round(v)) for v in box.xyxy[0].tolist()]
+        label = str(names.get(cls_id, "vehicle"))
+        detections.append(
+            {
+                "label": label,
+                "confidence": conf,
+                "bbox": [x1, y1, x2, y2],
+                "track_id": int(box.id[0]) if box.id is not None else None,
+            }
+        )
 
     return detections
+
+
+def render_detections(image: Image.Image, detections: list[dict[str, Any]]) -> Image.Image:
+    """Draw bounding boxes and labels onto the cropped road frame."""
+    canvas = crop_roi(image).copy()
+    draw = ImageDraw.Draw(canvas)
+    for det in detections:
+        bbox = det.get("bbox")
+        if not bbox or len(bbox) != 4:
+            continue
+        x1, y1, x2, y2 = [int(v) for v in bbox]
+        label = f"{det.get('label', 'vehicle')} {det.get('confidence', 0):.2f}"
+        draw.rectangle([x1, y1, x2, y2], outline=(0, 255, 0), width=2)
+        text_y = max(0, y1 - 14)
+        draw.text((x1 + 2, text_y), label, fill=(0, 255, 0))
+    return canvas

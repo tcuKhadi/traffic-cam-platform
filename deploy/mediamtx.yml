@@ -5,7 +5,8 @@ rtmp: yes
 rtmpAddress: :1935
 webrtc: yes
 webrtcAddress: :8889
+webrtcAdditionalHosts: ["YOUR-TAILSCALE-HOSTNAME", "YOUR-TAILSCALE-IP"]
 
 paths:
-  all:
+  "~^.*$":
     source: publisher

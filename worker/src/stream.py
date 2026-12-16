@@ -17,8 +17,8 @@ def sample_mjpeg_frames(
     rtsp_url: str,
     fps: float = 1.0,
     rotation_deg: int = 0,
-    transport: str = "tcp",
-    reconnect_delay: float = 2.0,
+    transport: str = os.getenv("RTSP_TRANSPORT", "tcp"),
+    reconnect_delay: float = float(os.getenv("RECONNECT_DELAY", "2")),
 ) -> Iterator[bytes]:
     """Yield JPEG byte payloads sampled from an RTSP stream via ffmpeg."""
     filters = [f"fps={fps}"]
@@ -31,8 +31,7 @@ def sample_mjpeg_frames(
             "ffmpeg",
             "-loglevel",
             "error",
-            "-rtsp_transport",
-            transport,
+            *(["-rtsp_transport", transport] if rtsp_url.startswith("rtsp") else []),
             "-i",
             rtsp_url,
             "-vf",
@@ -42,7 +41,7 @@ def sample_mjpeg_frames(
             "-vcodec",
             "mjpeg",
             "-q:v",
-            "4",
+            os.getenv("FFMPEG_QUALITY", "4"),
             "-",
         ]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)

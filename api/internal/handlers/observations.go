@@ -18,6 +18,7 @@ type Observation struct {
 	Width        int       `json:"width"`
 	Height       int       `json:"height"`
 	VehicleCount int       `json:"vehicle_count"`
+	UniqueTotal  int       `json:"unique_total"`
 	ReceivedAt   time.Time `json:"received_at"`
 }
 
@@ -53,6 +54,7 @@ func (s *Store) Add(ctx context.Context, obs Observation) error {
 			Width:        obs.Width,
 			Height:       obs.Height,
 			VehicleCount: obs.VehicleCount,
+				UniqueTotal:  obs.UniqueTotal,
 		}); err != nil {
 			return err
 		}

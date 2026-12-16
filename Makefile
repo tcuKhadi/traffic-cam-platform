@@ -1,16 +1,18 @@
 .PHONY: up down logs ps test
 
+COMPOSE_ENV := DOCKER_BUILDKIT=1 COMPOSE_BAKE=false
+
 up:
-	docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
+	$(COMPOSE_ENV) docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
 
 down:
-	docker compose -f deploy/docker-compose.yml down -v
+	$(COMPOSE_ENV) docker compose -f deploy/docker-compose.yml down -v
 
 logs:
-	docker compose -f deploy/docker-compose.yml logs -f
+	$(COMPOSE_ENV) docker compose -f deploy/docker-compose.yml logs -f
 
 ps:
-	docker compose -f deploy/docker-compose.yml ps
+	$(COMPOSE_ENV) docker compose -f deploy/docker-compose.yml ps
 
 test:
 	@if [ -f api/go.mod ]; then (cd api && go vet ./... && go test -race ./...); else echo "No api/go.mod yet"; fi

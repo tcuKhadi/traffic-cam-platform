@@ -42,7 +42,7 @@ async function waitForIceGathering(pc) {
 
 async function openCamera() {
   return navigator.mediaDevices.getUserMedia({
-    video: { facingMode: { ideal: "environment" } },
+    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15 } },
     audio: false,
   });
 }
